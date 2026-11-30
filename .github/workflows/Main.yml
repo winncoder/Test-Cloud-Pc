@@ -1,48 +1,20 @@
-name: Windows VM
+name: Start Windows VM
 
 on:
   workflow_dispatch:
 
 jobs:
   windows:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 360
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Switch Docker to Linux containers
-        shell: pwsh
+      - name: Create docker-compose configuration
         run: |
-          $dockerCli = 'C:\Program Files\Docker\Docker\DockerCli.exe'
-
-          if (-not (Test-Path $dockerCli)) {
-            throw "Docker Desktop CLI not found at '$dockerCli'."
-          }
-
-          & $dockerCli -SwitchLinuxEngine
-          if ($LASTEXITCODE -ne 0) {
-            throw "DockerCli.exe failed with exit code $LASTEXITCODE."
-          }
-
-          $deadline = (Get-Date).AddSeconds(60)
-
-          do {
-            Start-Sleep -Seconds 2
-            $engine = docker info --format '{{.OSType}}' 2>$null
-          } while ($engine -ne 'linux' -and (Get-Date) -lt $deadline)
-
-          if ($engine -ne 'linux') {
-            throw "Docker did not switch to Linux container mode. OSType was '$engine'."
-          }
-
-          docker info --format 'Docker engine: {{.OSType}}/{{.Architecture}}'
-
-      - name: Create docker-compose.yml
-        shell: pwsh
-        run: |
-          @'
+          cat > docker-compose.yml <<'YAML'
           services:
             windows:
               image: dockurr/windows
@@ -53,32 +25,33 @@ jobs:
                 PASSWORD: "${WINDOWS_PASSWORD}"
                 RAM_SIZE: "16G"
                 CPU_CORES: "4"
+              cap_add:
+                - NET_ADMIN
               ports:
                 - "8006:8006"
                 - "3389:3389/tcp"
               volumes:
-                - C:\docker-data:C:\mnt\disco1
-                - windows-data:C:\mnt\windows-data
+                - /tmp/docker-data:/mnt/disco1
+                - windows-data:/mnt/windows-data
+              devices:
+                - "/dev/kvm:/dev/kvm"
+                - "/dev/net/tun:/dev/net/tun"
               stop_grace_period: 2m
               restart: always
 
           volumes:
             windows-data:
-          '@ | Set-Content -Path docker-compose.yml -Encoding utf8
+          YAML
 
-      - name: Start Windows VM
-        shell: pwsh
+      - name: Start container
         env:
           WINDOWS_USERNAME: ${{ secrets.WINDOWS_USERNAME }}
           WINDOWS_PASSWORD: ${{ secrets.WINDOWS_PASSWORD }}
         run: |
-          New-Item -ItemType Directory -Force C:\docker-data
-          docker compose up -d --pull always
+          mkdir -p /tmp/docker-data
+          docker compose up -d
 
       - name: Keep runner active
-        shell: pwsh
         run: |
-          Write-Host "Windows VM is running on ports 8006 and 3389"
-          while ($true) {
-            Start-Sleep -Seconds 300
-          }
+          echo "Windows VM available on ports 8006 and 3389"
+          while true; do sleep 300; done
