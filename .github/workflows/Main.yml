@@ -12,6 +12,33 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Switch Docker to Linux containers
+        shell: pwsh
+        run: |
+          $dockerCli = 'C:\Program Files\Docker\Docker\DockerCli.exe'
+
+          if (-not (Test-Path $dockerCli)) {
+            throw "Docker Desktop CLI not found at '$dockerCli'."
+          }
+
+          & $dockerCli -SwitchLinuxEngine
+          if ($LASTEXITCODE -ne 0) {
+            throw "DockerCli.exe failed with exit code $LASTEXITCODE."
+          }
+
+          $deadline = (Get-Date).AddSeconds(60)
+
+          do {
+            Start-Sleep -Seconds 2
+            $engine = docker info --format '{{.OSType}}' 2>$null
+          } while ($engine -ne 'linux' -and (Get-Date) -lt $deadline)
+
+          if ($engine -ne 'linux') {
+            throw "Docker did not switch to Linux container mode. OSType was '$engine'."
+          }
+
+          docker info --format 'Docker engine: {{.OSType}}/{{.Architecture}}'
+
       - name: Create docker-compose.yml
         shell: pwsh
         run: |
@@ -46,7 +73,7 @@ jobs:
           WINDOWS_PASSWORD: ${{ secrets.WINDOWS_PASSWORD }}
         run: |
           New-Item -ItemType Directory -Force C:\docker-data
-          docker compose up -d
+          docker compose up -d --pull always
 
       - name: Keep runner active
         shell: pwsh
