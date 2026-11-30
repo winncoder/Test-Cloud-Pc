@@ -51,7 +51,18 @@ jobs:
           mkdir -p /tmp/docker-data
           docker compose up -d
 
+      - name: Connect runner to Tailscale
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+
+      - name: Expose RDP privately over Tailscale
+        run: |
+          sudo tailscale serve --tcp=3389 localhost:3389
+          echo "Connect using this Tailscale IP:"
+          tailscale ip -4
+          tailscale serve status
+
       - name: Keep runner active
         run: |
-          echo "Windows VM available on ports 8006 and 3389"
           while true; do sleep 300; done
