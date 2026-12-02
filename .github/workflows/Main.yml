@@ -18,50 +18,72 @@ jobs:
         with:
           authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
 
-      - name: Configure RDP
+      - name: Create RDP Account
         shell: powershell
         env:
-          WIN_USER: ${{ secrets.WINDOWS_USERNAME }}
-          WIN_PASS: ${{ secrets.WINDOWS_PASSWORD }}
+          RDP_PASSWORD: ${{ secrets.WINDOWS_PASSWORD }}
         run: |
           $password = ConvertTo-SecureString `
-            $env:WIN_PASS -AsPlainText -Force
+            $env:RDP_PASSWORD -AsPlainText -Force
 
-          $user = $env:WIN_USER
+          $user = "rdpuser"
 
-          if (-not (Get-LocalUser -Name $user -ErrorAction SilentlyContinue)) {
-            throw "Windows user does not exist: $user"
+          if (Get-LocalUser -Name $user -ErrorAction SilentlyContinue) {
+            Set-LocalUser -Name $user -Password $password
+          } else {
+            New-LocalUser `
+              -Name $user `
+              -Password $password `
+              -Description "Cloud RDP User" `
+              -PasswordNeverExpires
           }
 
-          Set-LocalUser -Name $user -Password $password
+          Enable-LocalUser -Name $user
 
+          Add-LocalGroupMember `
+            -Group "Remote Desktop Users" `
+            -Member $user `
+            -ErrorAction SilentlyContinue
+
+          Write-Host "RDP account created!"
+
+      - name: Enable Remote Desktop
+        shell: powershell
+        run: |
           Set-ItemProperty `
-            "HKLM:\System\CurrentControlSet\Control\Terminal Server" `
+            -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" `
             -Name fDenyTSConnections -Value 0
 
-          Set-Service TermService -StartupType Manual
+          Set-Service TermService -StartupType Automatic
           Start-Service TermService
 
-          Get-NetFirewallRule -DisplayGroup "Remote Desktop" |
+          Get-NetFirewallRule `
+            -DisplayGroup "Remote Desktop" |
             Disable-NetFirewallRule
 
           New-NetFirewallRule `
-            -DisplayName "Tailscale RDP" `
+            -DisplayName "Tailscale RDP Only" `
             -Direction Inbound `
             -Protocol TCP `
             -LocalPort 3389 `
             -RemoteAddress "100.64.0.0/10" `
-            -Action Allow
+            -Action Allow `
+            -Profile Any
 
       - name: Show Connection Details
         shell: powershell
         run: |
-          $ip = tailscale ip -4
-          Write-Host "RDP IP: $ip"
-          Write-Host "RDP Port: 3389"
-          Write-Host "RDP Ready!"
+          $ip = (tailscale ip -4 | Select-Object -First 1).Trim()
 
-      - name: Keep Cloud PC Running
+          Write-Host "============================"
+          Write-Host "CLOUD PC READY"
+          Write-Host "IP: $ip"
+          Write-Host "Username: rdpuser"
+          Write-Host "Port: 3389"
+          Write-Host "============================"
+
+      - name: Keep Cloud PC Alive
         shell: powershell
         run: |
+          Write-Host "RDP session is active!"
           Start-Sleep -Seconds 6900
