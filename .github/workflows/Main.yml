@@ -1,68 +1,67 @@
-name: Start Windows VM
+
+name: Windows RDP Cloud PC
 
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   windows:
-    runs-on: ubuntu-latest
-    timeout-minutes: 360
+    runs-on: windows-2025
+    timeout-minutes: 120
 
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Create docker-compose configuration
-        run: |
-          cat > docker-compose.yml <<'YAML'
-          services:
-            windows:
-              image: dockurr/windows
-              container_name: windows
-              environment:
-                VERSION: "10"
-                USERNAME: "${WINDOWS_USERNAME}"
-                PASSWORD: "${WINDOWS_PASSWORD}"
-                RAM_SIZE: "16G"
-                CPU_CORES: "4"
-              cap_add:
-                - NET_ADMIN
-              ports:
-                - "8006:8006"
-                - "3389:3389/tcp"
-              volumes:
-                - /tmp/docker-data:/mnt/disco1
-                - windows-data:/mnt/windows-data
-              devices:
-                - "/dev/kvm:/dev/kvm"
-                - "/dev/net/tun:/dev/net/tun"
-              stop_grace_period: 2m
-              restart: always
-
-          volumes:
-            windows-data:
-          YAML
-
-      - name: Start container
-        env:
-          WINDOWS_USERNAME: ${{ secrets.WINDOWS_USERNAME }}
-          WINDOWS_PASSWORD: ${{ secrets.WINDOWS_PASSWORD }}
-        run: |
-          mkdir -p /tmp/docker-data
-          docker compose up -d
-
-      - name: Connect runner to Tailscale
-        uses: tailscale/github-action@v3
+      - name: Connect Tailscale
+        uses: tailscale/github-action@v4
         with:
           authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
 
-      - name: Expose RDP privately over Tailscale
+      - name: Configure RDP
+        shell: powershell
+        env:
+          WIN_USER: ${{ secrets.WINDOWS_USERNAME }}
+          WIN_PASS: ${{ secrets.WINDOWS_PASSWORD }}
         run: |
-          sudo tailscale serve --tcp=3389 localhost:3389
-          echo "Connect using this Tailscale IP:"
-          tailscale ip -4
-          tailscale serve status
+          $password = ConvertTo-SecureString `
+            $env:WIN_PASS -AsPlainText -Force
 
-      - name: Keep runner active
+          $user = $env:WIN_USER
+
+          if (-not (Get-LocalUser -Name $user -ErrorAction SilentlyContinue)) {
+            throw "Windows user does not exist: $user"
+          }
+
+          Set-LocalUser -Name $user -Password $password
+
+          Set-ItemProperty `
+            "HKLM:\System\CurrentControlSet\Control\Terminal Server" `
+            -Name fDenyTSConnections -Value 0
+
+          Set-Service TermService -StartupType Manual
+          Start-Service TermService
+
+          Get-NetFirewallRule -DisplayGroup "Remote Desktop" |
+            Disable-NetFirewallRule
+
+          New-NetFirewallRule `
+            -DisplayName "Tailscale RDP" `
+            -Direction Inbound `
+            -Protocol TCP `
+            -LocalPort 3389 `
+            -RemoteAddress "100.64.0.0/10" `
+            -Action Allow
+
+      - name: Show Connection Details
+        shell: powershell
         run: |
-          while true; do sleep 300; done
+          $ip = tailscale ip -4
+          Write-Host "RDP IP: $ip"
+          Write-Host "RDP Port: 3389"
+          Write-Host "RDP Ready!"
+
+      - name: Keep Cloud PC Running
+        shell: powershell
+        run: |
+          Start-Sleep -Seconds 6900
