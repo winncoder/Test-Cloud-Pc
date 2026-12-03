@@ -35,6 +35,9 @@ jobs:
               -Password $password `
               -Description "Cloud RDP User" `
               -PasswordNeverExpires
+              Add-LocalGroupMember `
+              -Group "Administrators" `
+              -Member $user
           }
 
           Enable-LocalUser -Name $user
