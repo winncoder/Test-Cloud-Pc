@@ -86,4 +86,3 @@ jobs:
         shell: powershell
         run: |
           Write-Host "RDP session is active!"
-          Start-Sleep -Seconds 6900
