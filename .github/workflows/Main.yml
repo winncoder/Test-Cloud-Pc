@@ -10,7 +10,6 @@ permissions:
 jobs:
   windows:
     runs-on: windows-2025
-    timeout-minutes: 120
 
     steps:
       - name: Connect Tailscale
